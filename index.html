@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Front Porch Forecast</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#050a30;color:#fff;font-family:"Arial Narrow","Roboto Condensed",Arial,sans-serif;font-weight:bold;text-shadow:2px 2px 0 #000}
+#app{max-width:520px;margin:auto;height:100vh;height:100dvh;display:flex;flex-direction:column;background:linear-gradient(#10207a,#3a2a8c 55%,#c45a12);padding-top:env(safe-area-inset-top)}
+header{padding:10px 16px;background:linear-gradient(90deg,#e8801a,#8a2f10 80%,transparent)}
+h1{font-size:15px;color:#ffe84a;text-transform:uppercase}
+h2{font-size:25px;text-transform:uppercase}
+#clock{float:right;font-size:14px;text-align:right}
+form,nav{display:flex;gap:8px;padding:8px 16px}
+input,button{font:inherit;font-size:17px;border:2px solid #9fb4ff;border-radius:4px;padding:10px;color:#fff;background:#0a1458}
+input{flex:1;min-width:0}
+button{background:#2340b0;cursor:pointer}
+nav button{flex:1;padding:10px 2px;font-size:15px}
+main{flex:1;overflow-y:auto;margin:4px 12px;padding:14px;background:linear-gradient(#1d3aa8,#0b1660);border:3px solid #8da2f0;border-radius:8px}
+.big{font-size:84px;line-height:1.1;text-align:center}
+.mid{font-size:24px;text-align:center;color:#ffe84a;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #5068c0;font-size:18px}
+.y{color:#ffe84a}
+p{font-size:20px;line-height:1.4;margin:6px 0 14px}
+img{width:100%;border:2px solid #000}
+#ticker{overflow:hidden;white-space:nowrap;background:#0a1458;border-top:3px solid #e8801a;padding:10px 0 calc(10px + env(safe-area-inset-bottom));font-size:18px}
+#ticker span{display:inline-block;padding-left:100%;animation:scroll 30s linear infinite}
+@keyframes scroll{to{transform:translateX(-100%)}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><div id="clock"></div><h1>Front Porch Forecast</h1><h2 id="title">Welcome</h2></header>
+<form id="f"><input id="zip" inputmode="numeric" maxlength="5" placeholder="ZIP code" aria-label="ZIP code"><button>Go</button><button type="button" id="music">♪ Jazz</button></form>
+<main id="screen"><p>Enter a US ZIP code to get your local forecast. Tap ♪ Jazz for music.</p></main>
+<nav><button id="prev">◀ Back</button><button id="pause">Pause</button><button id="next">Next ▶</button></nav>
+<div id="ticker"><span id="tick">Welcome to Front Porch Forecast</span></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let screens=[],i=0,paused=false,zip='',req=0;
+const store={get(){try{return localStorage.getItem('zip')}catch(e){return null}},set(v){try{localStorage.setItem('zip',v)}catch(e){}}};
+async function get(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()}
+const num=(v,f)=>v==null?'--':Math.round(f?f(v):v);
+const F=c=>c*9/5+32, MPH=k=>k*0.621371;
+const dir=d=>d==null?'':['N','NE','E','SE','S','SW','W','NW'][Math.round(d/45)%8];
+const row=(a,b)=>`<div class="row"><span class="y">${esc(a)}</span><span style="text-align:right">${esc(b)}</span></div>`;
+
+async function load(z){
+  const id=++req;
+  if(z!==zip){screens=[];$('screen').innerHTML='<p>Loading your forecast…</p>';}
+  try{
+    const place=(await get('https://api.zippopotam.us/us/'+z)).places[0];
+    const lat=(+place.latitude).toFixed(4),lon=(+place.longitude).toFixed(4);
+    const pt=(await get(`https://api.weather.gov/points/${lat},${lon}`)).properties;
+    const [fc,hr,st,al]=await Promise.all([
+      get(pt.forecast),get(pt.forecastHourly),get(pt.observationStations),
+      get(`https://api.weather.gov/alerts/active?point=${lat},${lon}`).catch(()=>null)]);
+    let ob=null;
+    try{ob=(await get(st.features[0].id+'/observations/latest')).properties}catch(e){}
+    if(id!==req)return;
+    const hours=hr.properties.periods.filter(p=>new Date(p.endTime)>new Date());
+    const days=fc.properties.periods, now=hours[0];
+    const live=ob&&ob.temperature.value!=null&&Date.now()-new Date(ob.timestamp)<72e5;
+    const temp=live?num(ob.temperature.value,F):now.temperature;
+    const sky=(live&&ob.textDescription)||now.shortForecast;
+    const out=[];
+    const alerts=al?al.features.map(a=>a.properties):[];
+    if(alerts.length)out.push(['Weather Alerts',alerts.map(a=>`<p class="y">${esc(a.event)}</p><p>${esc(a.headline)}</p>`).join('')]);
+    out.push(['Current Conditions',`<div class="big">${temp}°</div><div class="mid">${esc(sky)}</div>`+
+      (live?row('Humidity',num(ob.relativeHumidity.value)+'%')+
+      row('Wind',dir(ob.windDirection.value)+' '+num(ob.windSpeed.value,MPH)+' mph')+
+      row('Dewpoint',num(ob.dewpoint.value,F)+'°')
+      :row('Wind',now.windDirection+' '+now.windSpeed)+'<p>Showing forecast estimate; station report unavailable.</p>')]);
+    out.push(['Next 12 Hours',hours.slice(0,12).map(h=>row(new Date(h.startTime).toLocaleTimeString('en-US',{hour:'numeric',timeZone:pt.timeZone}),h.temperature+'°  '+h.shortForecast)).join('')]);
+    out.push(['Local Forecast',days.slice(0,3).map(d=>`<p><span class="y">${esc(d.name)}:</span> ${esc(d.detailedForecast)}</p>`).join('')]);
+    out.push(['Extended Forecast',days.map(d=>row(d.name,d.temperature+'°  '+d.shortForecast)).join('')]);
+    if(pt.radarStation)out.push(['Local Radar',`<img alt="Radar loop" src="https://radar.weather.gov/ridge/standard/${encodeURIComponent(pt.radarStation)}_loop.gif?t=${Date.now()}">`]);
+    const fresh=z!==zip;
+    zip=z;store.set(z);screens=out;if(fresh)i=0;
+    $('tick').textContent=`${place['place name']}, ${place['state abbreviation']}  •  ${temp}°  ${sky}  •  `+(alerts.length?alerts.map(a=>a.event).join('  •  '):`${days[0].name}: ${days[0].shortForecast}`)+(playing?'  •  '+credit:'');
+    show();
+  }catch(e){
+    if(id!==req||(z===zip&&screens.length))return;
+    $('title').textContent='Please Stand By';
+    $('screen').innerHTML='<p>Could not load that ZIP code. Check the number and your connection, then tap Go again.</p>';
+  }
+}
+function show(){if(!screens.length)return;i=(i+screens.length)%screens.length;$('title').textContent=screens[i][0];$('screen').innerHTML=screens[i][1];$('screen').scrollTop=0}
+let timer;
+function restart(){clearInterval(timer);if(!paused)timer=setInterval(()=>{i++;show()},12000)}
+$('next').onclick=()=>{i++;show();restart()};
+$('prev').onclick=()=>{i--;show();restart()};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Play':'Pause';restart()};
+$('f').onsubmit=e=>{e.preventDefault();const z=$('zip').value.trim();if(/^\d{5}$/.test(z)){$('zip').blur();load(z)}else $('zip').focus()};
+
+/* Real recordings streamed from incompetech.com */
+const tracks=['https://incompetech.com/music/royalty-free/mp3-royaltyfree/Lobby%20Time.mp3','https://incompetech.com/music/royalty-free/mp3-royaltyfree/George%20Street%20Shuffle.mp3','https://incompetech.com/music/royalty-free/mp3-royaltyfree/Bossa%20Antigua.mp3'];
+/* Credit for the artist, shown in the ticker while music plays */
+const credit='Music: Kevin MacLeod (incompetech.com), licensed CC BY 4.0';
+const player=new Audio();let track=0,misses=0,playing=false;
+function label(){$('music').textContent=playing?'♪ Stop':'♪ Jazz'}
+function start(){player.src=tracks[track];player.play().catch(e=>{if(e.name==='NotAllowedError'){playing=false;label()}})}
+player.onplaying=()=>{misses=0;if(!$('tick').textContent.includes(credit))$('tick').textContent+='  •  '+credit};
+player.onended=()=>{track=(track+1)%tracks.length;start()};
+player.onerror=()=>{if(!playing)return;if(++misses<tracks.length){track=(track+1)%tracks.length;start()}else{playing=false;misses=0;label();alert('The music could not load. Check your connection and try again.')}};
+$('music').onclick=()=>{playing=!playing;label();if(playing)start();else player.pause()};
+
+function tickClock(){$('clock').innerHTML=new Date().toLocaleTimeString('en-US')+'<br>'+new Date().toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}
+tickClock();setInterval(tickClock,1000);restart();
+setInterval(()=>{if(zip)load(zip)},6e5);
+const saved=store.get();if(saved){$('zip').value=saved;load(saved)}
+</script>
+</body>
+</html>
